@@ -1,0 +1,56 @@
+name: Photos (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "candidates = build contact sheets; select = download the picks in site/photos/picks.json"
+        required: true
+        default: "candidates"
+      codes:
+        description: "Only these airport codes, comma separated (blank = all)"
+        required: false
+        default: ""
+permissions:
+  contents: write
+concurrency:
+  group: photos
+jobs:
+  photos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q pillow
+      - name: Load saved data and build places
+        run: |
+          mkdir -p data parts
+          if git ls-remote --exit-code --heads origin data >/dev/null; then
+            git fetch --depth=1 origin data
+            git archive FETCH_HEAD | tar -x -C data
+          fi
+          python -m scraper.run merge --data data --parts parts --site site/data
+      - name: Candidates and contact sheets
+        if: inputs.mode == 'candidates'
+        env:
+          TOKEN: ${{ github.token }}
+          CODES: ${{ inputs.codes }}
+        run: |
+          python tools/photo_candidates.py --places site/data/places.json --out photo-candidates --codes "$CODES"
+          cd photo-candidates
+          git init -q -b photo-candidates
+          git add -A
+          git -c user.name="gotta-blast" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "photo candidates"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" photo-candidates:photo-candidates
+      - name: Download picks
+        if: inputs.mode == 'select'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git fetch --depth=1 origin photo-candidates && git archive FETCH_HEAD candidates.json | tar -x -C . && mkdir -p photo-candidates && mv candidates.json photo-candidates/ || true
+          python tools/photo_select.py --picks site/photos/picks.json --candidates photo-candidates/candidates.json --out site/photos
+          git add site/photos
+          git -c user.name="gotta-blast" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Destination photos" || exit 0
+          git push -q "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" HEAD:main
