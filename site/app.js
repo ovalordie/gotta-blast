@@ -216,6 +216,7 @@
       dest: dest, iso: iso, dir: dir, flights: flights, rows: rows, other: other,
       checkedFr: tFr, checkedCash: ce ? ce.t : 0, frChecked: any, noService: any && allNs,
       soldOut: own.length > 0 && !bookable.length,
+      gwEarly: earlyBooking(dest, iso, dir),
       gw: gwf.length ? { price: gwf[0].gw, seats: gwf[0].gws, count: gwf.length, f: gwf[0] } : null,
       std: minOf(own, 'std'), dd: minOf(own, 'dd'),
       cheapOther: other[0] || null,
@@ -225,7 +226,7 @@
     s.points = pointsFor(rows, own);
     s.frCash = S.dd && s.dd ? s.dd : s.std;
     var opts = [];
-    if (S.pass && s.gw) opts.push({ price: s.gw.price, kind: 'gw', note: 'GoWild' + (s.gw.seats ? ', ' + seatsLeft(s.gw.seats) : '') });
+    if (S.pass && s.gw) opts.push({ price: s.gw.price, kind: 'gw', note: gwLabel(s) + (s.gw.seats ? ', ' + seatsLeft(s.gw.seats) : '') });
     else {
       if (s.cheapOther) opts.push({ price: s.cheapOther.price, kind: 'cash', note: airlineName(s.cheapOther) + (s.cheapOther.stops ? '' : ', nonstop') });
       if (s.frCash) opts.push({ price: s.frCash, kind: 'cash', note: S.dd && s.dd ? 'Frontier Discount Den' : 'Frontier' });
@@ -235,6 +236,13 @@
     s.hasData = !!(s.head || s.gw || rows.length || flights.length);
     return s;
   }
+  // Domestic GoWild opens the day before departure, international ten days before. A GoWild
+  // price on a later date is Frontier's early-booking price, which adds a per-flight charge.
+  function earlyBooking(dest, iso, dir) {
+    var s = stn(dest), days = Math.round((Date.parse(iso) - Date.parse(chicagoToday())) / 86400000);
+    return days > (s && s.domestic === false ? 10 : 1);
+  }
+  function gwLabel(s) { return s.gwEarly ? 'GoWild early booking' : 'GoWild'; }
   function airlineName(r) {
     var a = r.airlines || [];
     if (!a.length) return r.code || 'Airline';
@@ -296,7 +304,7 @@
       var gw = 0, low = null;
       dests(dir).forEach(function (d) {
         var s = summary(d, dIso, dir);
-        if (s.gw) gw++;
+        if (s.gw && !s.gwEarly) gw++;
         if (s.head && (low == null || s.head.price < low)) low = s.head.price;
       });
       if (gw && (S.pass || S.gwOnly)) return { gw: true, text: gw + ' GoWild' };
@@ -345,11 +353,11 @@
     var bits = [];
     if (aps) bits.push(aps);
     bits.push(s.nonstop ? 'nonstop' : 'connections');
-    if (s.gw) bits.push(s.gw.count + ' GoWild flight' + (s.gw.count > 1 ? 's' : ''));
+    if (s.gw) bits.push(s.gw.count + ' GoWild flight' + (s.gw.count > 1 ? 's' : '') + (s.gwEarly ? ' (early booking)' : ''));
     else if (s.noService && !s.rows.length) bits.push('no Frontier service');
     else if (s.soldOut) bits.push('Frontier sold out');
 
-    if (s.gw) lanes += '<span class="lane gw">GoWild <b>' + money(s.gw.price, true) + '</b>' + (s.gw.seats ? ' ' + seatsLeft(s.gw.seats) : '') + '</span>';
+    if (s.gw) lanes += '<span class="lane gw">' + gwLabel(s) + ' <b>' + money(s.gw.price, true) + '</b>' + (s.gw.seats ? ' ' + seatsLeft(s.gw.seats) : '') + '</span>';
     else if (s.soldOut) lanes += '<span class="lane off">Frontier sold out</span>';
     else if (s.frChecked && !s.noService && s.flights.length) lanes += '<span class="lane off">GoWild not open</span>';
     if (s.frCash) lanes += '<span class="lane">Frontier <b>' + money(s.frCash) + '</b></span>';
@@ -364,7 +372,7 @@
       '<span class="pnote' + (head && head.kind === 'gw' ? ' gw' : '') + '">' + (head ? esc(head.note) : '') + ' ' + deal(s) + '</span>' +
       '<span class="lanes">' + lanes + '</span>';
     // desktop cells
-    h += cell('gw', s.gw ? money(s.gw.price, true) : s.soldOut ? 'Sold out' : (s.frChecked && s.flights.length ? 'Not open' : '—'), s.gw ? (s.gw.seats ? seatsLeft(s.gw.seats) : 'open') + (s.gw.count > 1 ? ', ' + s.gw.count + ' flights' : '') : '');
+    h += cell('gw', s.gw ? money(s.gw.price, true) : s.soldOut ? 'Sold out' : (s.frChecked && s.flights.length ? 'Not open' : '—'), s.gw ? (s.gwEarly ? 'early booking' : (s.gw.seats ? seatsLeft(s.gw.seats) : 'open')) + (s.gw.count > 1 ? ', ' + s.gw.count + ' flights' : '') : '');
     h += cell('', s.frCash ? money(s.frCash) : '—', s.frCash ? (S.dd && s.dd ? 'Discount Den' : 'standard') + (s.dd && !S.dd ? ', DD ' + money(s.dd) : '') : (s.noService ? 'no service' : s.soldOut ? 'sold out' : ''));
     h += cell('', s.cheapOther ? money(s.cheapOther.price) : '—', s.cheapOther ? airlineName(s.cheapOther) + (s.cheapOther.stops ? ', ' + s.cheapOther.stops + ' stop' + (s.cheapOther.stops > 1 ? 's' : '') : ', nonstop') : '', deal(s));
     h += cell('pt', s.points && !walletEmpty() ? kpts(s.points.pts) : '—', s.points && !walletEmpty() ? PROGRAMS[s.points.prog].short + (s.points.row ? ', ' + money(s.points.row.price) + ' fare' : '') : (walletEmpty() ? 'set up wallet' : ''));
@@ -423,10 +431,10 @@
     else {
       h += '<div class="legs">';
       fl.forEach(function (f) {
-        var main = f.so ? { p: '<span style="color:var(--ink-4)">—</span>', cls: '', n: 'Sold out' } : S.pass && f.gw != null ? { p: money(f.gw, true), cls: 'gw', n: 'GoWild' + (f.gws ? ', ' + seatsLeft(f.gws) : '') } :
+        var main = f.so ? { p: '<span style="color:var(--ink-4)">—</span>', cls: '', n: 'Sold out' } : S.pass && f.gw != null ? { p: money(f.gw, true), cls: 'gw', n: gwLabel(s) + (f.gws ? ', ' + seatsLeft(f.gws) : '') } :
           (S.dd && f.dd ? { p: money(f.dd), cls: '', n: 'Discount Den' } : { p: money(f.std), cls: '', n: 'Standard' });
         var fares = '';
-        if (f.gw != null) fares += '<span class="lane gw">GoWild <b>' + money(f.gw, true) + '</b>' + (f.gws ? ' ' + seatsLeft(f.gws) : '') + '</span>';
+        if (f.gw != null) fares += '<span class="lane gw">' + gwLabel(s) + ' <b>' + money(f.gw, true) + '</b>' + (f.gws ? ' ' + seatsLeft(f.gws) : '') + '</span>';
         else if (f.so) fares += '<span class="lane off">Sold out</span>';
         else if (f.partner) fares += '<span class="lane off">Partner flight, no GoWild</span>';
         else fares += '<span class="lane off">GoWild not open</span>';
