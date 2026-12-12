@@ -185,8 +185,10 @@ def main() -> None:
         if not p:
             continue
         info = content.get(code) or {}
-        if info.get("photoQuery"):
-            p["city"] = info["photoQuery"]
+        if code in ("ORD", "MDW"):
+            continue
+        city = info.get("photoQuery") or info.get("city") or p.get("metro") or p.get("city") or code
+        p["city"] = re.sub(r"\s*\(.*?\)", "", city).split("/")[0].strip()
         p["beach"] = "beach" in (info.get("tags") or [])
         titles, lead = candidate_titles(p)
         cands = sorted(image_info(titles), key=lambda c: score(c, lead), reverse=True)
