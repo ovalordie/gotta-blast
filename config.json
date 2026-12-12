@@ -37,6 +37,18 @@
     ]
   },
 
+  "explore": {
+    "_about": "Google Flights Explore: cheapest one-way fare from Chicago to about 90 destination cities, one request per departure date.",
+    "minGapSeconds": 3.0,
+    "maxGapSeconds": 6.0,
+    "maxMinutesPerRun": 25,
+    "stopAfterConsecutiveFailures": 8,
+    "tiers": [
+      { "name": "next-month",  "from": 0,  "to": 30,  "everyMinutes": 700 },
+      { "name": "months-out",  "from": 31, "to": 120, "everyMinutes": 2000 }
+    ]
+  },
+
   "extraCashDestinations": [],
   "historyDays": 60
 }

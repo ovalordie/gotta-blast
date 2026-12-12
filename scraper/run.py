@@ -24,6 +24,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from .frontier import Frontier, FrontierError
+from .explore import Explore, ExploreError
 from .gflights import CashError, GoogleFlights
 
 HOME_TZ = ZoneInfo("America/Chicago")
@@ -149,9 +150,23 @@ def build_jobs(cfg: dict, state: dict, shard: int, shards: int, now: float, only
                 if age >= every:
                     cjobs.append((ti, k, -age, route, origins, dests, day, key))
 
+    ejobs = []
+    if not only_route:
+        for ti, tier in enumerate((cfg.get("explore") or {}).get("tiers", [])):
+            every = tier["everyMinutes"] * 60
+            for k in range(tier["from"], tier["to"] + 1):
+                day = today + timedelta(days=k)
+                key = f"E|{day.isoformat()}"
+                if shard_of(key, shards) != shard:
+                    continue
+                age = now - done.get(key, 0)
+                if age >= every:
+                    ejobs.append((ti, k, -age, day, key))
+
     fjobs.sort(key=lambda j: j[:3])
     cjobs.sort(key=lambda j: j[:3])
-    return fjobs, cjobs
+    ejobs.sort(key=lambda j: j[:3])
+    return fjobs, cjobs, ejobs
 
 
 # ----------------------------------------------------------------------- scan
@@ -299,11 +314,52 @@ def scan_cash(cfg, part, jobs, deadline, stats):
     stats["requests"] = gf.requests
 
 
+def scan_explore(cfg, part, jobs, deadline, stats):
+    ec = cfg["explore"]
+    ex = Explore(ec["minGapSeconds"], ec["maxGapSeconds"])
+    queue = list(jobs)
+    retried = set()
+    fails = 0
+    while queue:
+        if time.time() > deadline:
+            stats["stoppedFor"] = "time budget"
+            break
+        (_ti, _k, _age, day, key) = queue.pop(0)
+        try:
+            rows = ex.search(day)
+        except ExploreError as e:
+            fails += 1
+            if e.retryable and key not in retried:
+                retried.add(key)
+                queue.append((_ti, _k, _age, day, key))
+                stats["retried"] += 1
+                time.sleep(10 + random.uniform(0, 10))
+            else:
+                stats["blocked" if e.blocked else "errors"] += 1
+                log(f"explore {day}: {e}")
+            if fails >= ec["stopAfterConsecutiveFailures"]:
+                stats["stoppedFor"] = f"refused {fails}x in a row"
+                break
+            continue
+        except Exception as e:
+            fails += 1
+            stats["errors"] += 1
+            log(f"explore {day}: unexpected {e!r}")
+            continue
+        fails = 0
+        now = int(time.time())
+        part["explore"][day.isoformat()] = {"t": now, "r": rows}
+        part["jobs"][key] = now
+        stats["ok"] += 1
+        stats["destinations"] += len(rows)
+    stats["requests"] = ex.requests
+
+
 def cmd_scan(args) -> int:
     cfg = load(args.config, None)
     state = load(os.path.join(args.data, "state.json"), {})
     part = {"shard": args.shard, "markets": None, "sched": {}, "jobs": {}, "health": {},
-            "frontier": {}, "cash": {}, "stats": {}}
+            "frontier": {}, "cash": {}, "explore": {}, "stats": {}}
     start = time.time()
 
     markets = state.get("markets") or {}
@@ -325,19 +381,21 @@ def cmd_scan(args) -> int:
         return 1
 
     routes = {r.strip().upper() for r in args.route.split(',') if r.strip()} if args.route else None
-    fjobs, cjobs = build_jobs(cfg, state, args.shard, args.shards, time.time(), routes)
+    fjobs, cjobs, ejobs = build_jobs(cfg, state, args.shard, args.shards, time.time(), routes)
     if args.limit:
-        fjobs, cjobs = fjobs[:args.limit], cjobs[:args.limit]
-    if args.only == "frontier":
-        cjobs = []
-    elif args.only == "cash":
-        fjobs = []
-    log(f"shard {args.shard}/{args.shards}: {len(fjobs)} Frontier jobs due, {len(cjobs)} cash jobs due")
+        fjobs, cjobs, ejobs = fjobs[:args.limit], cjobs[:args.limit], ejobs[:args.limit]
+    if args.only:
+        fjobs = fjobs if args.only == "frontier" else []
+        cjobs = cjobs if args.only == "cash" else []
+        ejobs = ejobs if args.only == "explore" else []
+    log(f"shard {args.shard}/{args.shards}: {len(fjobs)} Frontier, {len(cjobs)} cash, {len(ejobs)} explore jobs due")
 
     fstats = {"due": len(fjobs), "ok": 0, "gowild": 0, "noService": 0, "schedules": 0, "blocked": 0,
               "layout": 0, "errors": 0, "requests": 0, "stoppedFor": None}
     cstats = {"due": len(cjobs), "ok": 0, "empty": 0, "blocked": 0, "errors": 0, "requests": 0,
               "stoppedFor": None}
+    estats = {"due": len(ejobs), "ok": 0, "destinations": 0, "retried": 0, "blocked": 0, "errors": 0,
+              "requests": 0, "stoppedFor": None}
 
     def guarded(fn, stats, *a):
         try:
@@ -350,12 +408,18 @@ def cmd_scan(args) -> int:
                                                 start + cfg["frontier"]["maxMinutesPerRun"] * 60, fstats))
     t2 = threading.Thread(target=guarded, args=(scan_cash, cstats, cfg, part, cjobs,
                                                 start + cfg["cash"]["maxMinutesPerRun"] * 60, cstats))
-    t1.start(); t2.start(); t1.join(); t2.join()
+    t3 = threading.Thread(target=guarded, args=(scan_explore, estats, cfg, part, ejobs,
+                                                start + cfg["explore"]["maxMinutesPerRun"] * 60, estats))
+    for t in (t1, t2, t3):
+        t.start()
+    for t in (t1, t2, t3):
+        t.join()
 
-    part["stats"] = {"frontier": fstats, "cash": cstats, "seconds": int(time.time() - start)}
+    part["stats"] = {"frontier": fstats, "cash": cstats, "explore": estats, "seconds": int(time.time() - start)}
     save(os.path.join(args.out, "part.json"), part)
     log("frontier", json.dumps(fstats))
     log("cash", json.dumps(cstats))
+    log("explore", json.dumps(estats))
     return 0
 
 
@@ -367,6 +431,7 @@ def cmd_merge(args) -> int:
     frontier = load(os.path.join(args.data, "frontier.json"), {})
     cash = load(os.path.join(args.data, "cash.json"), {})
     history = load(os.path.join(args.data, "history.json"), {})
+    explore = load(os.path.join(args.data, "explore.json"), {})
     now = int(time.time())
     today = local_today()
     obs_day = today.isoformat()
@@ -379,7 +444,8 @@ def cmd_merge(args) -> int:
 
     for key in ("sched", "jobs", "health"):
         state.setdefault(key, {})
-    run = {"t": now, "shards": [], "frontier": {}, "cash": {}}
+    run = {"t": now, "shards": [], "frontier": {}, "cash": {}, "explore": {}}
+    places = state.setdefault("places", {})
     for p in parts:
         if p.get("markets") and p["markets"].get("t", 0) > (state.get("markets") or {}).get("t", 0):
             state["markets"] = p["markets"]
@@ -395,9 +461,23 @@ def cmd_merge(args) -> int:
                     hist = history.setdefault(route, [])
                     hist[:] = [h for h in hist if not (h[0] == obs_day and h[1] == iso)]
                     hist.append([obs_day, iso, min(prices)])
+        for iso, entry in (p.get("explore") or {}).items():
+            explore[iso] = entry
+            for r in entry.get("r", []):
+                pl = places.setdefault(r["code"], {})
+                pl.update({k: r[k] for k in ("city", "country", "lat", "lon", "mid") if r.get(k) is not None})
+            day_min = {}
+            for r in entry.get("r", []):
+                if r["code"] not in day_min or r["price"] < day_min[r["code"]]:
+                    day_min[r["code"]] = r["price"]
+            for code, price in day_min.items():
+                route = f"{home_code(cfg)}-{code}"
+                hist = history.setdefault(route, [])
+                hist[:] = [h for h in hist if not (h[0] == obs_day and h[1] == iso)]
+                hist.append([obs_day, iso, price])
         st = p.get("stats") or {}
         run["shards"].append(st)
-        for src in ("frontier", "cash"):
+        for src in ("frontier", "cash", "explore"):
             for k, v in (st.get(src) or {}).items():
                 if isinstance(v, (int, float)) and not isinstance(v, bool):
                     run[src][k] = run[src].get(k, 0) + v
@@ -413,10 +493,11 @@ def cmd_merge(args) -> int:
             table[route] = {d: v for d, v in table[route].items() if d >= cutoff}
             if not table[route]:
                 del table[route]
+    explore = {d: v for d, v in explore.items() if d >= cutoff}
     state["jobs"] = {k: v for k, v in state["jobs"].items() if k.rsplit("|", 1)[-1] >= cutoff}
     oldest = (today - timedelta(days=cfg.get("historyDays", 60))).isoformat()
     for route in list(history):
-        history[route] = [h for h in history[route] if h[0] >= oldest][-400:]
+        history[route] = [h for h in history[route] if h[0] >= oldest][-1500:]
         if not history[route]:
             del history[route]
 
@@ -427,12 +508,15 @@ def cmd_merge(args) -> int:
     save(os.path.join(args.data, "frontier.json"), frontier)
     save(os.path.join(args.data, "cash.json"), cash)
     save(os.path.join(args.data, "history.json"), history)
+    save(os.path.join(args.data, "explore.json"), explore)
+    airports = refresh_airports(state, cfg, explore)
+    save(os.path.join(args.data, "state.json"), state)
 
     # ---- what the site reads
     typical = {}
     for route, hist in history.items():
         mins = [h[2] for h in hist]
-        if len(mins) >= 6:
+        if len(mins) >= 8:
             q = statistics.quantiles(mins, n=4)
             typical[route] = {"lo": round(q[0]), "mid": round(statistics.median(mins)), "hi": round(q[2]), "n": len(mins)}
 
@@ -444,7 +528,7 @@ def cmd_merge(args) -> int:
 
     last_ok = {}
     for r in reversed(state["runs"]):
-        for src in ("frontier", "cash"):
+        for src in ("frontier", "cash", "explore"):
             if src not in last_ok and r.get(src, {}).get("ok"):
                 last_ok[src] = r["t"]
 
@@ -460,16 +544,86 @@ def cmd_merge(args) -> int:
         "lastRun": run,
         "lastOk": last_ok,
         "runs": [{"t": r["t"], "f": r.get("frontier", {}).get("ok", 0), "fb": r.get("frontier", {}).get("blocked", 0),
-                  "c": r.get("cash", {}).get("ok", 0), "cb": r.get("cash", {}).get("blocked", 0)}
-                 for r in state["runs"][-12:]],
+                  "c": r.get("cash", {}).get("ok", 0), "cb": r.get("cash", {}).get("blocked", 0),
+                  "e": r.get("explore", {}).get("ok", 0)}
+                 for r in state["runs"][-16:]],
     }
+    # Explore, compacted: per date, [code, price, airline, stops, minutes]
+    exp_site = {"t": {d: v["t"] for d, v in explore.items()},
+                "d": {d: [[r["code"], r["price"], r["airline"], r["stops"], r["dur"]] for r in v.get("r", [])]
+                      for d, v in explore.items()}}
     save(os.path.join(args.site, "meta.json"), meta)
     save(os.path.join(args.site, "frontier.json"), frontier)
     save(os.path.join(args.site, "cash.json"), cash)
-    sizes = {n: os.path.getsize(os.path.join(args.site, n)) for n in ("meta.json", "frontier.json", "cash.json")}
+    save(os.path.join(args.site, "explore.json"), exp_site)
+    save(os.path.join(args.site, "places.json"), build_places(cfg, state, airports))
+    sizes = {n: os.path.getsize(os.path.join(args.site, n)) for n in ("meta.json", "frontier.json", "cash.json", "explore.json", "places.json")}
     log("site data", sizes)
-    log("run", json.dumps({"frontier": run["frontier"], "cash": run["cash"]}))
+    log("run", json.dumps({"frontier": run["frontier"], "cash": run["cash"], "explore": run["explore"]}))
     return 0
+
+
+AIRPORTS_URL = "https://davidmegginson.github.io/ourairports-data/airports.csv"
+COUNTRIES_URL = "https://davidmegginson.github.io/ourairports-data/countries.csv"
+REGIONS_URL = "https://davidmegginson.github.io/ourairports-data/regions.csv"
+
+
+def refresh_airports(state: dict, cfg: dict, explore: dict) -> dict:
+    """Coordinates and names for every airport the site mentions, from OurAirports (public domain)."""
+    import csv
+    import io
+    import urllib.request
+
+    cache = state.setdefault("airports", {"t": 0, "a": {}})
+    codes = set(cfg["homeAirports"])
+    codes.update((state.get("markets") or {}).get("stations", {}).keys())
+    for v in explore.values():
+        codes.update(r["code"] for r in v.get("r", []))
+    missing = codes - set(cache["a"])
+    if not missing and time.time() - cache["t"] < 30 * 86400:
+        return cache["a"]
+    try:
+        def get(url):
+            req = urllib.request.Request(url, headers={"User-Agent": "gotta-blast (github.com/ovalordie/gotta-blast)"})
+            return urllib.request.urlopen(req, timeout=60).read().decode("utf-8")
+        countries = {r["code"]: r["name"] for r in csv.DictReader(io.StringIO(get(COUNTRIES_URL)))}
+        regions = {r["code"]: r["name"] for r in csv.DictReader(io.StringIO(get(REGIONS_URL)))}
+        out = dict(cache["a"])
+        for r in csv.DictReader(io.StringIO(get(AIRPORTS_URL))):
+            code = r.get("iata_code")
+            if code in codes:
+                out[code] = {"name": r["name"], "city": r["municipality"], "country": r["iso_country"],
+                             "countryName": countries.get(r["iso_country"], r["iso_country"]),
+                             "region": r["iso_region"].split("-")[-1], "regionName": regions.get(r["iso_region"], ""),
+                             "lat": round(float(r["latitude_deg"]), 4), "lon": round(float(r["longitude_deg"]), 4)}
+        cache.update({"t": int(time.time()), "a": out})
+        log(f"airports: {len(out)} known, {len(codes - set(out))} without coordinates")
+    except Exception as e:
+        log(f"airports: refresh failed ({e})")
+    return cache["a"]
+
+
+def build_places(cfg: dict, state: dict, airports: dict) -> dict:
+    """One record per airport the site can show: label, region, coordinates."""
+    stations = (state.get("markets") or {}).get("stations", {})
+    explored = state.get("places", {})
+    out = {}
+    for code in set(airports) | set(stations) | set(explored):
+        a, s, e = airports.get(code, {}), stations.get(code, {}), explored.get(code, {})
+        country = a.get("country") or s.get("country") or ""
+        domestic = country in ("US", "PR", "VI")
+        rec = {
+            "city": s.get("city") or a.get("city") or e.get("city") or code,
+            "state": (s.get("state") or a.get("region") or "") if domestic else "",
+            "country": country,
+            "countryName": a.get("countryName") or s.get("countryName") or e.get("country") or "",
+            "domestic": domestic,
+            "lat": a.get("lat", e.get("lat")),
+            "lon": a.get("lon", e.get("lon")),
+            "frontier": code in stations,
+        }
+        out[code] = rec
+    return out
 
 
 def main(argv=None) -> int:
@@ -482,7 +636,7 @@ def main(argv=None) -> int:
     s.add_argument("--out", default="parts/0")
     s.add_argument("--shard", type=int, default=0)
     s.add_argument("--shards", type=int, default=1)
-    s.add_argument("--only", choices=["frontier", "cash"])
+    s.add_argument("--only", choices=["frontier", "cash", "explore"])
     s.add_argument("--route", help="scan just these routes, comma separated, e.g. ORD-DEN,CHI-DEN")
     s.add_argument("--limit", type=int, default=0, help="cap jobs per source (testing)")
     s.add_argument("--markets", help="use this markets JSON instead of fetching")
