@@ -122,3 +122,35 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/scan.yml/enable" || true
+
+  # GitHub's scheduler is best effort and can skip runs for hours. Each full run therefore books
+  # the next one itself: about two hours after it started, or just after midnight Chicago time
+  # if that comes first (when Frontier opens next-day GoWild seats). Public repos get these
+  # minutes free. If GitHub's own schedule has already queued a run, this one stands down.
+  next:
+    needs: [scan, publish]
+    if: always() && github.event_name != 'push' && inputs.route == '' && (inputs.limit == '' || inputs.limit == '0')
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Wait, then start the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          start=$(date -d "$(gh api repos/$REPO/actions/runs/$RUN_ID --jq .run_started_at)" +%s)
+          now=$(date +%s)
+          target=$((start + 7200))
+          for d in today tomorrow; do
+            mid=$(TZ=America/Chicago date -d "$d 00:08" +%s)
+            if [ "$mid" -gt $((now + 300)) ]; then [ "$mid" -lt "$target" ] && target=$mid; break; fi
+          done
+          wait=$((target - now))
+          echo "next run at $(TZ=America/Chicago date -d @$target '+%a %H:%M') Chicago, in $((wait / 60)) min"
+          if [ "$wait" -gt 0 ] && [ "$wait" -lt 8400 ]; then sleep "$wait"; fi
+          busy=$(gh api "repos/$REPO/actions/workflows/scan.yml/runs?per_page=10" \
+            --jq "[.workflow_runs[] | select(.id != $RUN_ID and .event != \"push\" and (.status == \"queued\" or .status == \"pending\" or .status == \"waiting\" or .status == \"in_progress\" or .status == \"requested\"))] | length")
+          if [ "$busy" -gt 0 ]; then echo "a run is already queued; not starting another"; exit 0; fi
+          gh workflow run scan.yml -R "$REPO" --ref main
+          echo "started the next run"

@@ -614,7 +614,7 @@ def build_places(cfg: dict, state: dict, airports: dict) -> dict:
         domestic = country in ("US", "PR", "VI")
         rec = {
             "city": s.get("city") or a.get("city") or e.get("city") or code,
-            "state": (s.get("state") or a.get("region") or "") if domestic else "",
+            "state": (country if country != "US" else (s.get("state") or a.get("region") or "")) if domestic else "",
             "country": country,
             "countryName": a.get("countryName") or s.get("countryName") or e.get("country") or "",
             "domestic": domestic,
@@ -622,6 +622,10 @@ def build_places(cfg: dict, state: dict, airports: dict) -> dict:
             "lon": a.get("lon", e.get("lon")),
             "frontier": code in stations,
         }
+        if e.get("mid"):
+            rec["mid"] = e["mid"]
+            if e.get("city") and not s:
+                rec["metro"] = e["city"]  # Explore's name for the city this airport serves
         out[code] = rec
     return out
 
