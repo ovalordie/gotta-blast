@@ -11,7 +11,7 @@ export function viewSettings() {
   let h = `<section class="page-head"><h1>Settings</h1><div class="rule"></div></section>`;
   h += `<div class="opt-card"><h3>Bags</h3>${seg('bags', [['none', 'No bag'], ['carry', 'Carry-on'], ['checked', '1 checked bag']], S.bags)}
     <p>Every true cost you compare includes this. A $49 Frontier fare and a $120 United fare aren't the same trip if only one of them lets you bring a bag, so the bag is in the number rather than the small print. Fees are typical booking-time prices; Frontier's vary by route and date.</p>
-    <p>${Object.values(BAGS).map((b) => `${esc(b.name)} ${b.carry ? money(b.carry) : 'free'} / ${money(b.checked)}`).join(' · ')} (carry-on / first checked bag, one way)</p></div>`;
+    <p>${Object.values(BAGS).map((b) => `${esc(b.name)} ${b.carry ? money(b.carry) : 'free'} / ${money(b.checked)}${b.varies ? ' (varies)' : ''}`).join(', ')}. Carry-on, then first checked bag, each way.</p></div>`;
   h += `<div class="opt-card"><h3>Your time</h3><div style="display:flex;align-items:center;gap:12px"><input type="range" min="0" max="60" step="1" value="${S.vot || 12}" data-vot style="flex:1" aria-label="Value of an hour"><b style="min-width:72px;text-align:right">${money(S.vot || 12)}/hour</b></div>
     <p>What an extra hour of travel is worth to you. It's how the Best sort decides that saving $100 isn't worth 20 hours. Connections add $15 each and overnight departures $35.</p></div>`;
   h += `<div class="opt-card"><h3>Appearance</h3>${seg('theme', [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], theme())}</div>`;
