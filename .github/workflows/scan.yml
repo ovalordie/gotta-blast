@@ -1,0 +1,124 @@
+name: Scan and publish
+
+# Cron times are UTC. Chicago is UTC-6 in winter and UTC-5 in summer, so the two 'just after
+# midnight' lines cover both: that's when Frontier opens next-day domestic GoWild seats.
+on:
+  schedule:
+    - cron: "12 5 * * *"     # 12:12 AM Chicago (summer)
+    - cron: "12 6 * * *"     # 12:12 AM Chicago (winter)
+    - cron: "40 */2 * * *"   # every two hours
+  workflow_dispatch:
+    inputs:
+      route:
+        description: "Only this route, e.g. ORD-DEN or CHI-DEN (blank = everything due)"
+        required: false
+        default: ""
+      limit:
+        description: "Max searches per source per shard (0 = no cap)"
+        required: false
+        default: "0"
+  push:
+    branches: [main]
+    paths: ["site/**"]       # site code changed: republish without scanning
+
+concurrency:
+  group: scan-and-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+  actions: write
+
+jobs:
+  scan:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]     # three runners, three IP addresses, a third of the routes each
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Load saved data
+        run: |
+          mkdir -p data
+          if git ls-remote --exit-code --heads origin data >/dev/null; then
+            git fetch --depth=1 origin data
+            git archive FETCH_HEAD | tar -x -C data
+          fi
+      - name: Scan
+        env:
+          ROUTE: ${{ inputs.route }}
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          python -m scraper.run scan --data data --out parts/${{ matrix.shard }} \
+            --shard ${{ matrix.shard }} --shards 3 \
+            ${ROUTE:+--route "$ROUTE"} --limit "${LIMIT:-0}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: part-${{ matrix.shard }}
+          path: parts/${{ matrix.shard }}/part.json
+          retention-days: 2
+          if-no-files-found: ignore
+
+  publish:
+    needs: scan
+    if: always() && needs.scan.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Load saved data
+        run: |
+          mkdir -p data
+          if git ls-remote --exit-code --heads origin data >/dev/null; then
+            git fetch --depth=1 origin data
+            git archive FETCH_HEAD | tar -x -C data
+          fi
+      - uses: actions/download-artifact@v4
+        if: needs.scan.result != 'skipped'
+        continue-on-error: true
+        with:
+          pattern: part-*
+          path: parts
+      - name: Merge
+        run: |
+          mkdir -p parts
+          python -m scraper.run merge --data data --parts parts --site site/data
+      - name: Save data branch
+        if: needs.scan.result != 'skipped'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd data
+          git init -q -b data
+          git add -A
+          git -c user.name="gotta-blast" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "data $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" data:data
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
+      - name: Keep the schedule switched on
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/scan.yml/enable" || true

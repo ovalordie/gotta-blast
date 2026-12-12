@@ -1,0 +1,42 @@
+{
+  "_about": "What the scanner checks and how hard. Edit and push; the next run picks it up.",
+
+  "homeAirports": ["ORD", "MDW"],
+  "homeLabel": "Chicago",
+  "homeCode": "CHI",
+
+  "frontier": {
+    "_about": "Frontier's site is behind DataDome bot protection: one request at a time, a few seconds apart. Domestic GoWild seats open the day before departure, so days 0-1 get checked every run.",
+    "minGapSeconds": 4.0,
+    "maxGapSeconds": 7.0,
+    "maxMinutesPerRun": 50,
+    "stopAfterConsecutiveBlocks": 3,
+    "tiers": [
+      { "name": "gowild-out",  "direction": "out",  "daysAhead": [0, 1],                         "everyMinutes": 110 },
+      { "name": "gowild-back", "direction": "back", "daysAhead": [0, 1],                         "everyMinutes": 110 },
+      { "name": "later-out",   "direction": "out",  "daysAhead": [2, 3, 4, 5, 6, 7, 8, 9, 10],     "everyMinutes": 1400 },
+      { "name": "later-back",  "direction": "back", "daysAhead": [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], "everyMinutes": 2800 }
+    ],
+    "emptyStreakLimit": 4,
+    "emptyStreakSkipDays": 7,
+    "scheduleRefreshDays": 3
+  },
+
+  "cash": {
+    "_about": "Every airline's cash fares from Google Flights. Chicago is searched as ORD + MDW together.",
+    "minGapSeconds": 2.0,
+    "maxGapSeconds": 4.0,
+    "maxMinutesPerRun": 45,
+    "stopAfterConsecutiveBlocks": 3,
+    "keepPerSearch": 6,
+    "tiers": [
+      { "name": "soon-out",  "direction": "out",  "daysAhead": [0, 1, 2, 3],                             "everyMinutes": 340 },
+      { "name": "soon-back", "direction": "back", "daysAhead": [1, 2, 3, 4, 5],                          "everyMinutes": 700 },
+      { "name": "later-out", "direction": "out",  "daysAhead": [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],   "everyMinutes": 1400 },
+      { "name": "later-back","direction": "back", "daysAhead": [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], "everyMinutes": 2800 }
+    ]
+  },
+
+  "extraCashDestinations": [],
+  "historyDays": 60
+}
