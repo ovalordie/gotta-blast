@@ -221,8 +221,9 @@ function filtersHtml(pool, F) {
     <div class="fgroup"><div class="fh">Stops</div>${seg('stops', [['any', 'Any'], ['0', 'Nonstop'], ['1', '1 stop']], F.stops || 'any')}</div>
     <div class="fgroup"><div class="fh">Price<span>${money(lo)} to ${money(maxP)}</span></div><input type="range" data-frange="maxPrice" min="${Math.floor(lo)}" max="${Math.ceil(hi) || 1}" step="1" value="${maxP}" aria-label="Maximum price"></div>
     <div class="fgroup"><div class="fh">Departure time<span>${F.depFrom != null || F.depTo != null ? `${hour(F.depFrom ?? 0)} to ${hour(F.depTo ?? 23)}` : 'any'}</span></div>
+      <div class="dual"><span class="fill" style="left:${((F.depFrom ?? 0) / 23) * 100}%;right:${100 - ((F.depTo ?? 23) / 23) * 100}%"></span>
       <input type="range" data-frange="depFrom" min="0" max="23" value="${F.depFrom ?? 0}" aria-label="Earliest departure hour">
-      <input type="range" data-frange="depTo" min="0" max="23" value="${F.depTo ?? 23}" aria-label="Latest departure hour"></div>
+      <input type="range" data-frange="depTo" min="0" max="23" value="${F.depTo ?? 23}" aria-label="Latest departure hour"></div></div>
     <div class="fgroup"><div class="fh">Flight time<span>${F.maxDur ? `under ${F.maxDur}h` : 'any'}</span></div><input type="range" data-frange="maxDur" min="1" max="30" value="${F.maxDur || 30}" aria-label="Maximum flight time"></div>
     ${air.length ? `<div class="fgroup"><div class="fh">Airlines</div>${air.map(([a, p]) => chk('airlines', a, a, money(p), (F.airlines || []).includes(a))).join('')}</div>` : ''}
     ${vias.length ? `<div class="fgroup"><div class="fh">Avoid connecting in</div>${vias.map(([v]) => chk('avoid', v, `${place(v).city} (${v})`, '', (F.avoid || []).includes(v))).join('')}</div>` : ''}
@@ -313,7 +314,7 @@ function bindRoute(root, code, res, pool) {
     location.hash = '#trip';
   }));
   root.querySelector('[data-filters]')?.addEventListener('click', () => {
-    const sh = openSheet('Filters', `<div class="filters" style="display:block;padding:0;border:0;background:none;position:static;max-height:none">${filtersHtml(pool, F)}</div>`,
+    const sh = openSheet('Filters', `<div class="filters in-sheet" style="display:block;padding:0;border:0;background:none;position:static;max-height:none">${filtersHtml(pool, F)}</div>`,
       { foot: '<button class="btn primary block" data-close-f>Show results</button>' });
     wireFilters(sh, true);
     sh.querySelector('[data-close-f]').onclick = () => import('../ui.js').then((m) => { m.closeSheet(); rerender(); });
@@ -329,6 +330,14 @@ function wireFilters(root, inSheet) {
     F[b.dataset.fseg] = b.dataset.v;
     root.querySelectorAll(`[data-fseg="${b.dataset.fseg}"]`).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     apply();
+  });
+  root.querySelectorAll('.dual').forEach((d) => {
+    const [a, b] = d.querySelectorAll('input'), fill = d.querySelector('.fill');
+    const sync = (e) => {
+      if (+a.value > +b.value) { if (e.target === a) a.value = b.value; else b.value = a.value; }
+      fill.style.left = `${(a.value / 23) * 100}%`; fill.style.right = `${100 - (b.value / 23) * 100}%`;
+    };
+    a.addEventListener('input', sync); b.addEventListener('input', sync);
   });
   root.querySelectorAll('[data-frange]').forEach((r) => r.onchange = () => {
     const k = r.dataset.frange, v = +r.value;
