@@ -75,6 +75,11 @@ class GoogleFlights:
         if self._client is None:
             self._client = Client(impersonate="chrome_145", impersonate_os="macos",
                                   referer=True, cookie_store=True)
+            try:  # a first visit collects Google's cookies; searches without them come back bare
+                self._client.get(URL, params={"hl": "en-US", "curr": "USD"}, timeout=30)
+                time.sleep(random.uniform(1.0, 2.0))
+            except Exception:
+                pass
         try:
             r = self._client.get(URL, params=params, timeout=40)
         except Exception as e:
@@ -97,17 +102,24 @@ class GoogleFlights:
         from fast_flights.exceptions import FlightsNotFound
         from fast_flights.parser import parse
 
-        page = self._fetch({"tfs": build_tfs(origins, dests, d), "hl": "en-US", "curr": "USD"})
-        try:
-            res = parse(page)
-        except FlightsNotFound:
-            return []
-        except Exception as e:
-            if "ds:1" not in page:
-                raise CashError("no results script on the page (blocked or redesigned)", blocked=True) from None
-            raise CashError(f"parse failed: {e}") from None
-        numbers = _flight_numbers(page)
-        return normalize(res, numbers, keep)
+        params = {"tfs": build_tfs(origins, dests, d), "hl": "en-US", "curr": "USD"}
+        for attempt in (1, 2):
+            page = self._fetch(params)
+            try:
+                res = parse(page)
+            except FlightsNotFound:
+                res = []
+            except Exception as e:
+                if "ds:1" not in page:
+                    if attempt == 1:
+                        continue  # same client, now holding cookies
+                    raise CashError("no results script on the page (blocked or redesigned)", blocked=True) from None
+                raise CashError(f"parse failed: {e}") from None
+            if not res and attempt == 1:
+                continue  # an empty answer is often a bare first response; ask once more
+            numbers = _flight_numbers(page)
+            return normalize(res, numbers, keep)
+        return []
 
 
 def _flight_numbers(page: str) -> list[list[str]] | None:

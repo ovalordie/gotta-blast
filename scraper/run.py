@@ -108,7 +108,7 @@ def build_jobs(cfg: dict, state: dict, shard: int, shards: int, now: float, only
             if direction != tier["direction"]:
                 continue
             route = f"{o}-{d}"
-            if only_route and route != only_route:
+            if only_route and route not in only_route:
                 continue
             if shard_of(route, shards) != shard:
                 continue
@@ -135,7 +135,7 @@ def build_jobs(cfg: dict, state: dict, shard: int, shards: int, now: float, only
                 route, origins, dests = f"{hc}-{dest}", homes, [dest]
             else:
                 route, origins, dests = f"{dest}-{hc}", [dest], homes
-            if only_route and route != only_route:
+            if only_route and route not in only_route:
                 continue
             if shard_of(route, shards) != shard:
                 continue
@@ -164,6 +164,8 @@ def compact_frontier(flights: list[dict]) -> list[dict]:
             row["via"] = f["via"]
         if f["partner"]:
             row["partner"] = True
+        if f.get("soldOut"):
+            row["so"] = True
         if f["gwOpen"]:
             row["gw"] = f["gw"]
             if f["gwSeats"] is not None:
@@ -322,7 +324,8 @@ def cmd_scan(args) -> int:
         save(os.path.join(args.out, "part.json"), part)
         return 1
 
-    fjobs, cjobs = build_jobs(cfg, state, args.shard, args.shards, time.time(), args.route)
+    routes = {r.strip().upper() for r in args.route.split(',') if r.strip()} if args.route else None
+    fjobs, cjobs = build_jobs(cfg, state, args.shard, args.shards, time.time(), routes)
     if args.limit:
         fjobs, cjobs = fjobs[:args.limit], cjobs[:args.limit]
     if args.only == "frontier":
@@ -480,7 +483,7 @@ def main(argv=None) -> int:
     s.add_argument("--shard", type=int, default=0)
     s.add_argument("--shards", type=int, default=1)
     s.add_argument("--only", choices=["frontier", "cash"])
-    s.add_argument("--route", help="scan just this route, e.g. ORD-DEN or CHI-DEN")
+    s.add_argument("--route", help="scan just these routes, comma separated, e.g. ORD-DEN,CHI-DEN")
     s.add_argument("--limit", type=int, default=0, help="cap jobs per source (testing)")
     s.add_argument("--markets", help="use this markets JSON instead of fetching")
 

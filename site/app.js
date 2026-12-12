@@ -209,15 +209,17 @@
     var gwf = flights.filter(function (f) { return f.gw != null; });
     gwf.sort(function (a, b) { return a.gw - b.gw || (b.gws || 99) - (a.gws || 99); });
     var own = flights.filter(function (f) { return !f.partner; });
+    var bookable = own.filter(function (f) { return !f.so; });
     var minOf = function (arr, k) { var v = null; arr.forEach(function (f) { if (f[k] && (v == null || f[k] < v)) v = f[k]; }); return v; };
     var other = rows.filter(function (r) { return !isFrontierRow(r); });
     var s = {
       dest: dest, iso: iso, dir: dir, flights: flights, rows: rows, other: other,
       checkedFr: tFr, checkedCash: ce ? ce.t : 0, frChecked: any, noService: any && allNs,
+      soldOut: own.length > 0 && !bookable.length,
       gw: gwf.length ? { price: gwf[0].gw, seats: gwf[0].gws, count: gwf.length, f: gwf[0] } : null,
       std: minOf(own, 'std'), dd: minOf(own, 'dd'),
       cheapOther: other[0] || null,
-      nonstop: own.some(function (f) { return f.stops === 0; }) || rows.some(function (r) { return r.stops === 0; }),
+      nonstop: bookable.some(function (f) { return f.stops === 0; }) || rows.some(function (r) { return r.stops === 0; }),
       typical: D.meta.typical[cashKey(dest, dir)] || null
     };
     s.points = pointsFor(rows, own);
@@ -345,8 +347,10 @@
     bits.push(s.nonstop ? 'nonstop' : 'connections');
     if (s.gw) bits.push(s.gw.count + ' GoWild flight' + (s.gw.count > 1 ? 's' : ''));
     else if (s.noService && !s.rows.length) bits.push('no Frontier service');
+    else if (s.soldOut) bits.push('Frontier sold out');
 
     if (s.gw) lanes += '<span class="lane gw">GoWild <b>' + money(s.gw.price, true) + '</b>' + (s.gw.seats ? ' ' + seatsLeft(s.gw.seats) : '') + '</span>';
+    else if (s.soldOut) lanes += '<span class="lane off">Frontier sold out</span>';
     else if (s.frChecked && !s.noService && s.flights.length) lanes += '<span class="lane off">GoWild not open</span>';
     if (s.frCash) lanes += '<span class="lane">Frontier <b>' + money(s.frCash) + '</b></span>';
     if (s.cheapOther) lanes += '<span class="lane">' + esc(airlineName(s.cheapOther)) + ' <b>' + money(s.cheapOther.price) + '</b></span>';
@@ -360,15 +364,15 @@
       '<span class="pnote' + (head && head.kind === 'gw' ? ' gw' : '') + '">' + (head ? esc(head.note) : '') + ' ' + deal(s) + '</span>' +
       '<span class="lanes">' + lanes + '</span>';
     // desktop cells
-    h += cell('gw', s.gw ? money(s.gw.price, true) : (s.frChecked && s.flights.length ? 'Not open' : '—'), s.gw ? (s.gw.seats ? seatsLeft(s.gw.seats) : 'open') + (s.gw.count > 1 ? ', ' + s.gw.count + ' flights' : '') : '');
-    h += cell('', s.frCash ? money(s.frCash) : '—', s.frCash ? (S.dd && s.dd ? 'Discount Den' : 'standard') + (s.dd && !S.dd ? ', DD ' + money(s.dd) : '') : (s.noService ? 'no service' : ''));
+    h += cell('gw', s.gw ? money(s.gw.price, true) : s.soldOut ? 'Sold out' : (s.frChecked && s.flights.length ? 'Not open' : '—'), s.gw ? (s.gw.seats ? seatsLeft(s.gw.seats) : 'open') + (s.gw.count > 1 ? ', ' + s.gw.count + ' flights' : '') : '');
+    h += cell('', s.frCash ? money(s.frCash) : '—', s.frCash ? (S.dd && s.dd ? 'Discount Den' : 'standard') + (s.dd && !S.dd ? ', DD ' + money(s.dd) : '') : (s.noService ? 'no service' : s.soldOut ? 'sold out' : ''));
     h += cell('', s.cheapOther ? money(s.cheapOther.price) : '—', s.cheapOther ? airlineName(s.cheapOther) + (s.cheapOther.stops ? ', ' + s.cheapOther.stops + ' stop' + (s.cheapOther.stops > 1 ? 's' : '') : ', nonstop') : '', deal(s));
     h += cell('pt', s.points && !walletEmpty() ? kpts(s.points.pts) : '—', s.points && !walletEmpty() ? PROGRAMS[s.points.prog].short + (s.points.row ? ', ' + money(s.points.row.price) + ' fare' : '') : (walletEmpty() ? 'set up wallet' : ''));
     h += '<span class="cell r">' + esc(ago(checked)) + '</span>';
     return h + '</a>';
 
     function cell(cls, big, small, extra) {
-      var nil = big === '—' || big === 'Not open';
+      var nil = big === '—' || big === 'Not open' || big === 'Sold out';
       return '<span class="cell ' + cls + (nil ? ' nil' : '') + '"><b>' + esc(big) + '</b>' + esc(small || '') + (extra ? ' ' + extra : '') + '</span>';
     }
   }
@@ -419,10 +423,11 @@
     else {
       h += '<div class="legs">';
       fl.forEach(function (f) {
-        var main = S.pass && f.gw != null ? { p: money(f.gw, true), cls: 'gw', n: 'GoWild' + (f.gws ? ', ' + seatsLeft(f.gws) : '') } :
+        var main = f.so ? { p: '<span style="color:var(--ink-4)">—</span>', cls: '', n: 'Sold out' } : S.pass && f.gw != null ? { p: money(f.gw, true), cls: 'gw', n: 'GoWild' + (f.gws ? ', ' + seatsLeft(f.gws) : '') } :
           (S.dd && f.dd ? { p: money(f.dd), cls: '', n: 'Discount Den' } : { p: money(f.std), cls: '', n: 'Standard' });
         var fares = '';
         if (f.gw != null) fares += '<span class="lane gw">GoWild <b>' + money(f.gw, true) + '</b>' + (f.gws ? ' ' + seatsLeft(f.gws) : '') + '</span>';
+        else if (f.so) fares += '<span class="lane off">Sold out</span>';
         else if (f.partner) fares += '<span class="lane off">Partner flight, no GoWild</span>';
         else fares += '<span class="lane off">GoWild not open</span>';
         if (f.dd) fares += '<span class="lane">Discount Den <b>' + money(f.dd) + '</b></span>';

@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       route:
-        description: "Only this route, e.g. ORD-DEN or CHI-DEN (blank = everything due)"
+        description: "Only these routes, comma separated, e.g. ORD-DEN,CHI-DEN (blank = everything due)"
         required: false
         default: ""
       limit:

@@ -287,6 +287,8 @@ def parse_select_page(page: str) -> dict:
                 "std": _price(f.get("standardFare")),
                 "miles": _price(f.get("milesFare")),
             })
+            row = out[-1]
+            row["soldOut"] = row["gw"] is None and row["dd"] is None and row["std"] is None and not partner
     if out and not seen_gw_key:
         raise FrontierError("layout changed: no GoWild fields on any flight", layout=True)
     out.sort(key=lambda x: x["dep"])
