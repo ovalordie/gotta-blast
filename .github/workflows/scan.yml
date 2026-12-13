@@ -1,4 +1,5 @@
 name: Scan and publish
+run-name: ${{ inputs.publish_only && 'Publish only' || (github.event_name == 'push' && 'Publish site changes' || 'Scan and publish') }}
 
 # Cron times are UTC. Chicago is UTC-6 in winter and UTC-5 in summer, so the two 'just after
 # midnight' lines cover both: that's when Frontier opens next-day domestic GoWild seats.
@@ -163,7 +164,7 @@ jobs:
           echo "next run at $(TZ=America/Chicago date -d @$target '+%a %H:%M') Chicago, in $((wait / 60)) min"
           if [ "$wait" -gt 0 ] && [ "$wait" -lt 8400 ]; then sleep "$wait"; fi
           busy=$(gh api "repos/$REPO/actions/workflows/scan.yml/runs?per_page=10" \
-            --jq "[.workflow_runs[] | select(.id != $RUN_ID and .event != \"push\" and (.status == \"queued\" or .status == \"pending\" or .status == \"waiting\" or .status == \"in_progress\" or .status == \"requested\"))] | length")
+            --jq "[.workflow_runs[] | select(.id != $RUN_ID and .event != \"push\" and .display_title == \"Scan and publish\" and (.status == \"queued\" or .status == \"pending\" or .status == \"waiting\" or .status == \"in_progress\" or .status == \"requested\"))] | length")
           if [ "$busy" -gt 0 ]; then echo "a run is already queued; not starting another"; exit 0; fi
           gh api -X POST "repos/$REPO/actions/workflows/scan.yml/dispatches" -f ref=main
           echo "started the next run"
