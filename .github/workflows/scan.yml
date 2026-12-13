@@ -164,5 +164,5 @@ jobs:
           busy=$(gh api "repos/$REPO/actions/workflows/scan.yml/runs?per_page=10" \
             --jq "[.workflow_runs[] | select(.id != $RUN_ID and .event != \"push\" and (.status == \"queued\" or .status == \"pending\" or .status == \"waiting\" or .status == \"in_progress\" or .status == \"requested\"))] | length")
           if [ "$busy" -gt 0 ]; then echo "a run is already queued; not starting another"; exit 0; fi
-          gh workflow run scan.yml -R "$REPO" --ref main
+          gh api -X POST "repos/$REPO/actions/workflows/scan.yml/dispatches" -f ref=main
           echo "started the next run"
