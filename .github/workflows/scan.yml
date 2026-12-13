@@ -137,7 +137,7 @@ jobs:
 
   # GitHub's scheduler is best effort and can skip runs for hours. Each full run therefore books
   # the next one itself: about two hours after it started, or just after midnight Chicago time
-  # if that comes first (when Frontier opens next-day GoWild seats). Public repos get these
+  # if that falls before or within an hour after that (when Frontier opens next-day GoWild seats). Public repos get these
   # minutes free. If GitHub's own schedule has already queued a run, this one stands down.
   next:
     needs: [scan, publish]
@@ -156,7 +156,8 @@ jobs:
           target=$((start + 7200))
           for d in today tomorrow; do
             mid=$(TZ=America/Chicago date -d "$d 00:08" +%s)
-            if [ "$mid" -gt $((now + 300)) ]; then [ "$mid" -lt "$target" ] && target=$mid; break; fi
+            # snap to just after midnight if it falls before, or up to an hour after, the usual slot
+            if [ "$mid" -gt $((now + 300)) ]; then [ "$mid" -lt $((target + 3600)) ] && target=$mid; break; fi
           done
           wait=$((target - now))
           echo "next run at $(TZ=America/Chicago date -d @$target '+%a %H:%M') Chicago, in $((wait / 60)) min"
