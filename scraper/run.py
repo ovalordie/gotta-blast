@@ -501,8 +501,10 @@ def cmd_merge(args) -> int:
         if not history[route]:
             del history[route]
 
-    state.setdefault("runs", []).append(run)
-    state["runs"] = state["runs"][-40:]
+    if parts:  # a publish-only merge isn't a run
+        state.setdefault("runs", []).append(run)
+        state["runs"] = state["runs"][-40:]
+    last_run = state["runs"][-1] if state.get("runs") else run
 
     save(os.path.join(args.data, "state.json"), state)
     save(os.path.join(args.data, "frontier.json"), frontier)
@@ -533,7 +535,8 @@ def cmd_merge(args) -> int:
                 last_ok[src] = r["t"]
 
     meta = {
-        "generated": now,
+        "generated": now if parts or not state.get("runs") else last_run["t"],  # when the data was gathered
+        "published": now,
         "homes": cfg["homeAirports"],
         "homeCode": home_code(cfg),
         "homeLabel": cfg.get("homeLabel", ""),
@@ -541,7 +544,7 @@ def cmd_merge(args) -> int:
         "typical": typical,
         "health": {r: {"nonstop": h.get("nonstop", False)} for r, h in state["health"].items()
                    if h.get("seen")},
-        "lastRun": run,
+        "lastRun": last_run,
         "lastOk": last_ok,
         "runs": [{"t": r["t"], "f": r.get("frontier", {}).get("ok", 0), "fb": r.get("frontier", {}).get("blocked", 0),
                   "c": r.get("cash", {}).get("ok", 0), "cb": r.get("cash", {}).get("blocked", 0),
