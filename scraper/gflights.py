@@ -99,55 +99,71 @@ class GoogleFlights:
         return text
 
     def search(self, origins: list[str], dests: list[str], d: date, keep: int = 8) -> list[dict]:
-        from fast_flights.exceptions import FlightsNotFound
-        from fast_flights.parser import parse
-
         params = {"tfs": build_tfs(origins, dests, d), "hl": "en-US", "curr": "USD"}
         for attempt in (1, 2):
             page = self._fetch(params)
             try:
-                res = parse(page)
-            except FlightsNotFound:
-                res = []
+                res = parse_page(page)
+            except NoScript:
+                if attempt == 1:
+                    continue  # same client, now holding cookies
+                raise CashError("no results script on the page (blocked or redesigned)", blocked=True) from None
             except Exception as e:
-                if "ds:1" not in page:
-                    if attempt == 1:
-                        continue  # same client, now holding cookies
-                    raise CashError("no results script on the page (blocked or redesigned)", blocked=True) from None
                 raise CashError(f"parse failed: {e}") from None
             if not res and attempt == 1:
                 continue  # an empty answer is often a bare first response; ask once more
-            numbers = _flight_numbers(page)
-            return normalize(res, numbers, keep)
+            return normalize(res, keep)
         return []
 
 
-def _flight_numbers(page: str) -> list[list[str]] | None:
-    """Flight numbers per result, same order as fast-flights' parse. None if not found."""
-    try:
-        from selectolax.lexbor import LexborHTMLParser
-
-        js = LexborHTMLParser(page).css_first(r"script.ds\:1").text()
-        payload = json.loads(js.split("data:", 1)[1].rsplit(",", 1)[0])
-        out = []
-        for k in payload[3][0] or []:
-            nums = []
-            for leg in k[0][2]:
-                info = leg[22] if len(leg) > 22 else None
-                if isinstance(info, list) and len(info) >= 2 and info[0] and info[1]:
-                    nums.append(f"{info[0]} {info[1]}")
-                else:
-                    nums.append("")
-            out.append(nums)
-        return out
-    except Exception:
-        return None
+class NoScript(Exception):
+    pass
 
 
-def _iso(dt) -> str:
-    y, m, d = dt.date
-    hh, mm = dt.time
-    return f"{y:04d}-{m:02d}-{d:02d}T{hh:02d}:{mm:02d}"
+def _when(day, tm) -> str:
+    y, m, dd = (list(day or []) + [0, 0, 0])[:3]
+    hh, mm = (list(tm or []) + [None, None])[:2]
+    if not (y and m and dd):
+        raise ValueError("no date")
+    return f"{int(y):04d}-{int(m):02d}-{int(dd):02d}T{int(hh or 0):02d}:{int(mm or 0):02d}"
+
+
+def parse_page(page: str) -> list[dict]:
+    """Itineraries from Google's results payload. Tolerant: an itinerary with a field missing is
+    skipped rather than failing the whole page (fast-flights' parser gives up on the first one)."""
+    from selectolax.lexbor import LexborHTMLParser
+
+    node = LexborHTMLParser(page).css_first(r"script.ds\:1")
+    if node is None:
+        raise NoScript()
+    data = node.text().split("data:", 1)[1].rsplit(",", 1)[0]
+    if data.endswith("errorHasStatus: true"):
+        return []
+    payload = json.loads(data)
+    out = []
+    for idx in (2, 3):  # 2: Google's "top" flights, 3: everything else
+        block = payload[idx] if len(payload) > idx else None
+        items = block[0] if isinstance(block, list) and block and isinstance(block[0], list) else []
+        for k in items:
+            try:
+                f = k[0]
+                price = k[1][0][1]
+                if not isinstance(price, (int, float)) or not 5 <= price <= 50000:
+                    continue
+                legs = []
+                for sf in f[2]:
+                    info = sf[22] if len(sf) > 22 else None
+                    fn = f"{info[0]} {info[1]}" if isinstance(info, list) and len(info) >= 2 and info[0] and info[1] else ""
+                    if not (isinstance(sf[3], str) and len(sf[3]) == 3 and isinstance(sf[6], str) and len(sf[6]) == 3):
+                        raise ValueError("airport")
+                    legs.append({"from": sf[3], "to": sf[6], "dep": _when(sf[20], sf[8]), "arr": _when(sf[21], sf[10]),
+                                 "dur": int(sf[11] or 0), "fn": fn})
+                if legs:
+                    out.append({"price": int(price), "type": f[0],
+                                "airlines": [a for a in (f[1] or []) if isinstance(a, str)], "legs": legs})
+            except (IndexError, TypeError, ValueError, KeyError):
+                continue
+    return out
 
 
 def _gap_minutes(a: str, b: str) -> int:
@@ -156,32 +172,20 @@ def _gap_minutes(a: str, b: str) -> int:
     return int((datetime.fromisoformat(b) - datetime.fromisoformat(a)).total_seconds() // 60)
 
 
-def normalize(results, numbers, keep: int) -> list[dict]:
+def normalize(results: list[dict], keep: int) -> list[dict]:
     rows = []
-    for i, r in enumerate(results):
-        if not r.flights or not r.price:
-            continue
-        legs = []
+    for r in results:
+        legs = r["legs"]
         total = 0
-        for j, leg in enumerate(r.flights):
-            dep, arr = _iso(leg.departure), _iso(leg.arrival)
+        for j, leg in enumerate(legs):
             if j:
-                total += max(0, _gap_minutes(legs[-1]["arr"], dep))
-            total += int(leg.duration or 0)
-            legs.append({
-                "from": leg.from_airport.code, "to": leg.to_airport.code,
-                "dep": dep, "arr": arr, "dur": int(leg.duration or 0),
-                "fn": (numbers[i][j] if numbers and i < len(numbers) and j < len(numbers[i]) else ""),
-            })
-        code = r.type if isinstance(r.type, str) and len(r.type) == 2 else ""
+                total += max(0, _gap_minutes(legs[j - 1]["arr"], leg["dep"]))
+            total += leg["dur"]
+        code = r["type"] if isinstance(r["type"], str) and len(r["type"]) == 2 else ""
         rows.append({
-            "price": int(r.price),
-            "code": code,
-            "airlines": list(r.airlines or []),
-            "from": legs[0]["from"], "to": legs[-1]["to"],
-            "dep": legs[0]["dep"], "arr": legs[-1]["arr"],
-            "dur": total, "stops": len(legs) - 1,
-            "legs": legs,
+            "price": r["price"], "code": code, "airlines": r["airlines"],
+            "from": legs[0]["from"], "to": legs[-1]["to"], "dep": legs[0]["dep"], "arr": legs[-1]["arr"],
+            "dur": total, "stops": len(legs) - 1, "legs": legs,
         })
     rows.sort(key=lambda x: (x["price"], x["dur"]))
     # Keep the cheapest few, plus the cheapest nonstop and the cheapest per airline,
