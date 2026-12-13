@@ -13,7 +13,14 @@ cases = [("CMH", 1), ("DCA", 1), ("FAR", 2), ("PHX", 3), ("BCN", 20), ("CUN", 9)
 summary = []
 for dest, off in cases:
     d = t + timedelta(days=off)
-    page = g._fetch({"tfs": build_tfs(["ORD", "MDW"], [dest], d), "hl": "en-US", "curr": "USD"})
+    params = {"tfs": build_tfs(["ORD", "MDW"], [dest], d), "hl": "en-US", "curr": "USD"}
+    page = g._fetch(params)
+    if "ds:1" not in page:
+        import re
+        title = re.search(r"<title>(.*?)</title>", page, re.S)
+        print(f"  bare page: {len(page)} bytes, title={title.group(1)[:80] if title else None!r}, "
+              f"scripts={page.count('<script')}, AF_init={page.count('AF_initDataCallback')}, keys={re.findall(r'key: ?.(ds:[0-9]+)', page)[:8]}", flush=True)
+        page = g._fetch(params)
     try:
         from fast_flights.parser import parse
         old = f"{len(parse(page))} ok"
