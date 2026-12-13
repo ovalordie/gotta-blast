@@ -12,6 +12,7 @@ on:
         default: ""
 permissions:
   contents: write
+  actions: write
 concurrency:
   group: photos
 jobs:
@@ -54,3 +55,5 @@ jobs:
           git add site/photos
           git -c user.name="gotta-blast" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Destination photos" || exit 0
           git push -q "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" HEAD:main
+          # a push made with this token doesn't start other workflows, so ask for a republish
+          GH_TOKEN="$TOKEN" gh workflow run scan.yml -R "${{ github.repository }}" --ref main -f publish_only=true
