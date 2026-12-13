@@ -77,7 +77,7 @@ function legHtml(it, code) {
     if (it.fr.miles) lanes += `<span class="lane pts"><b>${kpts(it.fr.miles)}</b> Frontier miles</span>`;
   }
   const bag = bagFee(it);
-  const remind = it.fr && it.fr.gw == null && !it.fr.partner && offset(it.date) > (place(code).domestic ? 1 : 10);
+  const remind = it.fr && !it.fr.partner && offset(it.date) > (place(code).domestic ? 1 : 10);
   const on = S.windows.some((w) => w.id === it.id);
   return `<div class="leg"><div class="lk">${esc(label)}</div>
     <div class="line"><div class="end"><b>${clock(it.dep)}</b><span>${esc(it.from)}</span></div>

@@ -115,7 +115,8 @@ export function viewRoute(code, mode) {
   for (const r of res) {
     r.deal = r.kind === 'rt' ? null : belowPct(code, r.price);
     if (r.kind === 'rt' && t) r.deal = Math.round(((t.mid * 2 - r.price) / (t.mid * 2)) * 100);
-    if (r.kind === 'summary') { r.cost = r.price + 20; continue; }
+    // no flight times for a summary, so it pays a small penalty for the uncertainty
+    if (r.kind === 'summary') { r.cost = trueCost({ price: r.price, dur: r.dur, stops: r.stops, airlines: [r.airline] }, fast.out).total + 15; continue; }
     r.cost = r.legs.reduce((sum, it) => sum + trueCost({ ...it, price: legPrice(it, F)?.price ?? it.price }, fast[it.dir]).total, 0);
   }
   const sort = S.sort || 'best';

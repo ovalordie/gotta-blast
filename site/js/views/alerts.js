@@ -1,7 +1,7 @@
 // Alerts: pass windows you asked about, and routes you're tracking.
 import { S, save } from '../store.js';
 import { DB, place, bestByDest, gowildOn } from '../data.js';
-import { esc, money, clock, drel, dshort, addDays, today } from '../fmt.js';
+import { esc, money, clock, drel, dshort, addDays, today, offset } from '../fmt.js';
 import { icon, rerender } from '../ui.js';
 import { opensText } from './gowild.js';
 
@@ -18,8 +18,12 @@ export function viewAlerts() {
     h += `<div class="empty"><b>No windows set.</b><span>Open any Frontier flight more than a day out and tap <b style="display:inline">Remind me when it opens</b>. You'll see it here, with a calendar reminder you can add so your phone tells you even with the app closed.</span></div>`;
   } else {
     h += `<div class="rows">${S.windows.map((w) => {
-      const open = gowildOn(w.code, w.date, 'out').find((x) => x.fn === w.fn) || gowildOn(w.code, w.date, 'back').find((x) => x.fn === w.fn);
-      const status = open ? `Open now, ${money(open.fr.gw, true)}${open.fr.gws ? `, ${open.fr.gws} left` : ''}` : opensText(w);
+      const seat = gowildOn(w.code, w.date, 'out').find((x) => x.fn === w.fn) || gowildOn(w.code, w.date, 'back').find((x) => x.fn === w.fn);
+      const inWindow = offset(w.date) <= (w.intl ? 10 : 1);
+      const open = inWindow && seat;
+      const status = open ? `Open now, ${money(seat.fr.gw, true)}${seat.fr.gws ? `, ${seat.fr.gws} left` : ''}`
+        : inWindow ? 'Window open, no pass seats on the last check'
+        : `${opensText(w)}${seat ? `. Early booking ${money(seat.fr.gw, true)} for now` : ''}`;
       return `<div class="alert-row"><span class="nm">${esc(place(w.code).city)}<small style="color:var(--ink-3);font-weight:400;margin-left:6px">${esc(w.o)}–${esc(w.d)}</small></span>
         <span class="meta">${esc(`${dshort(w.date)} ${clock(w.dep)}, ${w.fn}`)} · <span class="${open ? 'gwc' : ''}">${esc(status)}</span></span>
         <span class="act"><button class="btn sm" data-ics="${esc(w.id)}">${icon('cal')}Calendar</button><button class="btn sm" data-unwin="${esc(w.id)}" aria-label="Remove">${icon('close')}</button></span></div>`;

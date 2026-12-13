@@ -72,7 +72,7 @@ export function opensText(w) {
   const t = today();
   if (open <= t) return 'Open now';
   if (open === addDays(t, 1)) return 'Opens tonight';
-  return `Opens ${drel(open)}`;
+  return `Opens 12am ${drel(open)}`;
 }
 
 function bind(root) {
