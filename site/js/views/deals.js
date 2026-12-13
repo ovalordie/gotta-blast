@@ -1,6 +1,6 @@
 // Deals: the best value out of Chicago right now, scored against what each route usually costs.
 import { S, save } from '../store.js';
-import { DB, bestByDest, belowPct, place, typical, gowildSeats } from '../data.js';
+import { DB, bestByDest, belowPct, place, typical, gowildSeats, kmFromHome } from '../data.js';
 import { esc, money, fare, dur, stopsText, dshort, dmini, offset, plural } from '../fmt.js';
 import { photo, photoCard, icon, rerender } from '../ui.js';
 import { searchBar, bindSearchBar, openSearch } from './search.js';
@@ -8,7 +8,7 @@ import { searchBar, bindSearchBar, openSearch } from './search.js';
 const COLLECTIONS = [
   { tag: 'beach', title: 'Somewhere on a beach', sub: 'Sand within a few hours of a gate.' },
   { tag: 'warm', title: 'Warm in winter', sub: 'Where the forecast beats Chicago in January.', winter: true },
-  { tag: 'city', title: 'Big-city weekends', sub: 'Food, nightlife and a skyline, short hops.' },
+  { tag: 'city', title: 'Big-city weekends', sub: 'Food, nightlife and a skyline, short hops.', near: 2600 },
   { tag: 'mountains', title: 'Mountains and big skies', sub: 'Trailheads, ski towns and national parks.' },
 ];
 
@@ -73,13 +73,13 @@ export function viewDeals() {
 
   for (const c of COLLECTIONS) {
     if (c.winter && !winter) continue;
-    const pick = take([...scored].filter((x) => x.p.tags.includes(c.tag)).sort((a, b) => (b.pct || 0) - (a.pct || 0) || a.f.price - b.f.price), 5);
+    const pick = take([...scored].filter((x) => x.p.tags.includes(c.tag) && (!c.near || kmFromHome(x.code) < c.near)).sort((a, b) => (b.pct || 0) - (a.pct || 0) || a.f.price - b.f.price), 5);
     if (pick.length < 3) continue;
     h += `<div class="sec"><div><h2>${c.title}</h2><p>${c.sub}</p></div></div>`;
     h += `<div class="cards">${pick.map((x) => photoCard(x.code, x.f, `#to/${x.code}`, { note: x.pct >= 8 ? `${x.pct}% below` : '' })).join('')}</div>`;
   }
 
-  const far = take([...scored].filter((x) => !x.p.domestic && kmFromChicago(x.p) > 3000 && (x.f.stops || 0) <= 1 && (x.pct == null ? x.f.price < 600 : x.pct >= 5))
+  const far = take([...scored].filter((x) => !x.p.domestic && kmFromHome(x.code) > 3000 && (x.f.stops || 0) <= 1 && (x.pct == null ? x.f.price < 600 : x.pct >= 5))
     .sort((a, b) => (b.pct || 0) - (a.pct || 0) || a.f.price - b.f.price), 4);
   if (far.length) {
     h += `<div class="sec"><div><h2>Worth the longer flight</h2><p>Farther afield, and still under the usual fare.</p></div></div>`;
@@ -98,12 +98,6 @@ export function viewDeals() {
     return `<a class="row" href="#to/${x.code}"><span class="nm">${esc(x.p.city)}<small>${esc(x.p.sub)}</small></span>
       <span class="meta">${esc(meta)}</span><span class="px">${fare(x.f.price)}</span><span class="pnote">${note}</span></a>`;
   }
-}
-
-function kmFromChicago(p) {
-  if (p.lat == null) return 0;
-  const r = Math.PI / 180, la1 = 41.88 * r, la2 = p.lat * r, dl = (p.lon + 87.63) * r;
-  return 6371 * Math.acos(Math.min(1, Math.sin(la1) * Math.sin(la2) + Math.cos(la1) * Math.cos(la2) * Math.cos(dl)));
 }
 
 function bind(root) {

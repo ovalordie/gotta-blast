@@ -33,7 +33,7 @@ export const codes = () => _codes;
 
 export function place(code) {
   const p = DB.places[code] || {}, c = DB.content[code] || {};
-  const city = c.city || cleanCity(p.city) || code;
+  const city = c.city || cleanCity(p.metro || p.city) || code;
   return {
     code, city,
     sub: p.domestic ? (p.state || '') : (p.countryName || p.country || ''),
@@ -72,12 +72,12 @@ export function guessRegion(p) {
   if (CENTRAL.includes(ct)) return 'Central America';
   if (SOUTH_AM.includes(ct)) return 'South America';
   if (CANADA.includes(ct)) return 'Canada';
-  const EU = 'GB IE FR ES PT IT DE NL BE CH AT CZ PL HU GR HR DK NO SE FI IS MT TR'.split(' ');
+  const EU = 'GB IE FR ES PT IT DE NL BE CH AT CZ PL HU GR HR DK NO SE FI IS MT TR LU SI SK RO BG RS AL ME BA MK EE LV LT CY GE AM RU UA MC'.split(' ');
   if (EU.includes(ct)) return 'Europe';
-  const ASIA = 'JP KR CN HK TW TH VN SG MY ID PH IN AE QA'.split(' ');
+  const ASIA = 'JP KR CN HK TW MO TH VN SG MY ID PH IN AE QA SA OM BH KW JO IL LK MV NP KH LA MM BD PK KZ UZ MN'.split(' ');
   if (ASIA.includes(ct)) return 'Asia and the Middle East';
-  if ('AU NZ PF FJ'.split(' ').includes(ct)) return 'Oceania';
-  if ('ZA KE MA EG TZ MU SC'.split(' ').includes(ct)) return 'Africa and the Indian Ocean';
+  if ('AU NZ PF FJ NC CK WS TO VU GU'.split(' ').includes(ct)) return 'Oceania';
+  if ('ZA KE MA EG TZ MU SC NG GH SN ET RW UG CV TN NA BW ZW ZM MZ MG RE'.split(' ').includes(ct)) return 'Africa and the Indian Ocean';
   return 'Farther afield';
 }
 export const REGION_ORDER = ['Midwest', 'The South', 'Florida', 'Northeast', 'Mountain West', 'West Coast', 'Hawaii', 'Caribbean', 'Mexico',
@@ -174,12 +174,34 @@ export function gowildOn(code, iso, dir = 'out') {
 }
 
 // One record per destination: the cheapest outbound fare across a date window.
+// Flying time a reasonable itinerary should stay under: roughly twice a nonstop's, plus three hours.
+// Keeps 28-hour overnight connections out of the deal picks.
+const KM = new Map();
+export function kmFromHome(code) {
+  if (KM.has(code)) return KM.get(code);
+  const p = DB.places[code];
+  let km = 0;
+  if (p && p.lat != null) {
+    const r = Math.PI / 180, la1 = 41.88 * r, la2 = p.lat * r, dl = (p.lon + 87.63) * r;
+    km = 6371 * Math.acos(Math.min(1, Math.sin(la1) * Math.sin(la2) + Math.cos(la1) * Math.cos(la2) * Math.cos(dl)));
+  }
+  KM.set(code, km);
+  return km;
+}
+export function sane(code, durMin, stops) {
+  if (!stops || !durMin) return true;
+  const km = kmFromHome(code);
+  if (!km) return durMin <= 16 * 60;
+  return durMin <= 2 * (40 + km / 13) + 180;
+}
+
 export function bestByDest({ from = 0, to = 120, nonstop = false, max = null } = {}) {
   const t0 = today(), cut = nowLocal(60);
   const res = new Map();
   const consider = (code, f) => {
     if (!f || f.price == null) return;
     if (nonstop && f.stops) return;
+    if (!sane(code, f.dur, f.stops)) return;
     if (max != null && f.price > max) return;
     const cur = res.get(code);
     if (!cur || f.price < cur.price) res.set(code, f);
